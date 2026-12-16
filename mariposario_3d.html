@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Tu mariposario en 3D</title>
+<meta name="claude:search" content="Mariposario interactivo en 3D en español, un prado abierto al anochecer. Se gira la vista, se tocan mariposas para leer frases positivas, se plantan flores y se crean mariposas propias con una frase. Pensado como regalo.">
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,600;1,500&family=Nunito:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:light;--card:#fffafcf2;--ink:#3a2150}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--card:#2a1e48f2;--ink:#f6ecff}}
+:root[data-theme="dark"]{color-scheme:dark;--card:#2a1e48f2;--ink:#f6ecff}
+*{box-sizing:border-box}html,body{height:100%}
+body{margin:0;overflow:hidden;position:relative;background:linear-gradient(#151040,#4a2a70 14%,#c5628f 25%,#ffb98a 33%);font:15px/1.5 Nunito,system-ui,sans-serif;color:#fff;text-align:center}
+canvas{display:block;touch-action:none;cursor:grab}
+header{position:absolute;top:10px;left:10px;right:10px;pointer-events:none;text-shadow:0 2px 8px #0009}
+h1{margin:0;font:600 clamp(2rem,8vw,3rem)/1.1 "Cormorant Garamond",Georgia,serif}
+header p{margin:0}
+.abajo{position:absolute;left:0;right:0;bottom:14px;display:flex;gap:8px;justify-content:center;flex-wrap:wrap;padding:0 8px}
+button{font:700 .95rem Nunito,system-ui,sans-serif;border:0;border-radius:30px;padding:10px 18px;cursor:pointer;background:var(--ink);color:var(--card)}
+button:focus-visible{outline:3px solid #e8c27a;outline-offset:2px}
+.panel{position:absolute;left:50%;bottom:70px;translate:-50% 0;width:min(92%,360px);background:var(--card);color:var(--ink);border-radius:26px;padding:18px;box-shadow:0 16px 45px #0007}
+.panel[hidden],#borrar[hidden]{display:none}
+.panel p{margin:0}
+#frase{font:italic 500 1.4rem/1.3 "Cormorant Garamond",Georgia,serif;margin:6px 0 12px;overflow-wrap:anywhere}
+textarea{width:100%;margin:8px 0;padding:10px;border-radius:12px;border:1px solid #b98a3c;background:transparent;color:inherit;font:inherit;resize:none}
+#colores{display:flex;gap:8px;justify-content:center;margin-bottom:12px}
+#colores button{width:32px;height:32px;padding:0;border:3px solid transparent}
+#colores button[aria-pressed=true]{border-color:var(--ink)}
+</style>
+</head>
+<body>
+<header><h1 id="titulo">Tu mariposario</h1><p>Arrastra para girar. Toca una mariposa o el césped.</p></header>
+<div class="abajo"><button id="azar">Llamar una mariposa</button><button id="nueva">Crear la mía</button></div>
+<div class="panel" id="nota" hidden aria-live="polite">
+  <p id="especie"></p><p id="frase"></p>
+  <button id="cerrar">Dejarla volar</button> <button id="borrar" hidden>Quitar</button>
+</div>
+<div class="panel" id="crear" hidden>
+  <p id="aviso">Escribe la frase de tu mariposa</p>
+  <textarea id="mia" rows="3" maxlength="140" aria-label="Tu frase"></textarea>
+  <div id="colores"></div>
+  <button id="soltar">Soltarla</button> <button id="cancelar">Cancelar</button>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+// Escribe aquí el nombre de tu amiga, por ejemplo: "Laura"
+const NOMBRE = "";
+const especies=[["Morpho azul","#1b5cff","#7ee8ff"],["Monarca","#f2600c","#ffd05a"],["Limonera","#c9d117","#fffbc2"],["Emperatriz violeta","#6a2fd0","#e3a8ff"],["Jade","#0f9d8a","#b7ffe8"],["Rosa de atardecer","#e83e8c","#ffc4d8"]];
+const frases=["No puedes ver tus propias alas, pero yo sí, y son preciosas.","Antes de volar hubo un capullo. Lo que hoy te cuesta también te hace crecer.","No tienes que parecerte a nadie. Tus colores ya son los tuyos.","Si hoy solo quieres posarte y descansar, también está bien.","Haces que un día cualquiera parezca un jardín.","Cambiar no es dejar de ser tú. Es estrenar alas.","Las alas nuevas tardan un rato en abrirse. Date tiempo.","Con un aleteo pequeño también se avanza.","No hace falta volar en línea recta para llegar.","Qué suerte haber coincidido contigo en este jardín."];
+const $=id=>document.getElementById(id), az=(a,b)=>a+Math.random()*(b-a);
+if(NOMBRE) $("titulo").textContent="El mariposario de "+NOMBRE;
+let ren;
+try{ ren=new THREE.WebGLRenderer({antialias:true,alpha:true}); }
+catch(e){ $("titulo").textContent="Este navegador no puede mostrar el jardín en 3D"; throw e; }
+const quieto=matchMedia("(prefers-reduced-motion: reduce)").matches;
+ren.setPixelRatio(Math.min(devicePixelRatio,2)); document.body.prepend(ren.domElement);
+const mundo=new THREE.Scene(), cam=new THREE.PerspectiveCamera(50,1,.1,200);
+mundo.add(new THREE.HemisphereLight("#fff0f8","#305545",1.05));
+const V=(x,y,z)=>new THREE.Vector3(x,y,z);
+function malla(g,color,padre=mundo,basica=false){
+  const m=new THREE.Mesh(g,new (basica?THREE.MeshBasicMaterial:THREE.MeshLambertMaterial)({color})); padre.add(m); return m;
+}
+const suelo=malla(new THREE.CylinderGeometry(70,70,1,64),"#2f7355"); suelo.position.y=-.5;
+malla(new THREE.SphereGeometry(1.6,24,24),"#fff3cf",mundo,true).position.set(-8,12,-30);
+for(let k=0;k<14;k++){ const a=k*Math.PI/7, l=malla(new THREE.SphereGeometry(1,20,12),k%2?"#3b4f73":"#4a3f72"); l.scale.set(az(9,15),az(2.5,5),az(7,10)); l.position.set(Math.cos(a)*42,-.5,Math.sin(a)*42); }
+function puntos(n,r,color,tam,y0,y1){
+  const p=[]; for(let k=0;k<n;k++) p.push(az(-r,r),az(y0,y1),az(-r,r));
+  const g=new THREE.BufferGeometry(); g.setAttribute("position",new THREE.Float32BufferAttribute(p,3));
+  const o=new THREE.Points(g,new THREE.PointsMaterial({color,size:tam,transparent:true,opacity:.85})); mundo.add(o); return o;
+}
+puntos(350,60,"#ffffff",.25,8,50);
+const luces=puntos(60,7,"#ffe58a",.12,.3,5);
+const bola=new THREE.SphereGeometry(1,10,8), tallo=new THREE.CylinderGeometry(.04,.05,1,6), flores=[];
+function flor(x,z){
+  const g=new THREE.Group(), h=az(.5,1.3), color=["#ff8fb8","#ffd166","#c9a0ff","#ff9e7a","#fff0f6"][Math.random()*5|0];
+  const t=malla(tallo,"#63b581",g); t.scale.y=h; t.position.y=h/2;
+  for(let k=0;k<6;k++){ const a=k*Math.PI/3, p=malla(bola,color,g); p.scale.set(.2,.05,.11); p.position.set(Math.cos(a)*.2,h,Math.sin(a)*.2); p.rotation.y=-a; }
+  const c=malla(bola,"#ffd23f",g); c.scale.setScalar(.11); c.position.y=h+.03;
+  g.position.set(x,0,z); mundo.add(g); flores.push(g); return g;
+}
+for(let k=0;k<110;k++){ const a=az(0,7), r=Math.sqrt(Math.random())*18; flor(Math.cos(a)*r,Math.sin(a)*r); }
+function textura(i){
+  const c=document.createElement("canvas"); c.width=c.height=256; const x=c.getContext("2d");
+  const g=x.createRadialGradient(0,128,10,0,128,240); g.addColorStop(0,"#1c0f2b"); g.addColorStop(.4,especies[i][1]); g.addColorStop(1,especies[i][2]);
+  x.fillStyle=g; x.strokeStyle="#1c0f2b"; x.lineWidth=10; x.lineJoin="round";
+  ["M4 118C30 40 130 -10 236 14C266 50 190 140 110 146C60 150 20 132 4 126Z","M4 134C70 124 196 150 188 202C180 252 96 262 70 222C40 246 6 180 4 140Z"].forEach(d=>{const p=new Path2D(d); x.fill(p); x.stroke(p);});
+  x.lineWidth=2; x.beginPath(); [[210,28],[224,62],[180,110],[160,200],[110,232]].forEach(([a,b])=>{x.moveTo(6,128);x.lineTo(a,b);}); x.stroke();
+  x.fillStyle="#fff"; [[218,24],[228,40],[195,20],[170,214],[150,232],[128,238]].forEach(([a,b])=>{x.beginPath();x.arc(a,b,5,0,7);x.fill();});
+  return new THREE.CanvasTexture(c);
+}
+const texturas=especies.map((_,i)=>textura(i));
+const alaGeo=new THREE.PlaneGeometry(.9,1.1); alaGeo.translate(.45,0,0); alaGeo.rotateX(Math.PI/2);
+const bichos=[];
+const destino=()=>V(az(-7,7),az(1.2,7),az(-7,7));
+function mariposa(i,frase){
+  const g=new THREE.Group(), mat=new THREE.MeshBasicMaterial({map:texturas[i],transparent:true,alphaTest:.3,side:THREE.DoubleSide});
+  const d=new THREE.Mesh(alaGeo,mat), iz=new THREE.Mesh(alaGeo,mat); iz.scale.x=-1; g.add(d,iz);
+  const c=malla(bola,"#2a1830",g); c.scale.set(.07,.07,.4);
+  g.position.copy(destino()); mundo.add(g);
+  const b={g,d,iz,i,frase,meta:destino(),fase:az(0,6),dir:V(0,0,1)}; bichos.push(b); return b;
+}
+especies.forEach((_,i)=>{ mariposa(i); mariposa(i); mariposa(i); });
+let mias=[], color=5, elegida=null, n=0;
+try{ const s=JSON.parse(localStorage.getItem("mis-mariposas")); if(Array.isArray(s)) mias=s.filter(m=>m&&typeof m.f==="string"&&especies[m.c]); }catch(e){}
+const guardar=()=>{ try{ localStorage.setItem("mis-mariposas",JSON.stringify(mias)); return true; }catch(e){ return false; } };
+mias.forEach(m=>mariposa(m.c,m));
+function cerrar(){ elegida=null; $("nota").hidden=$("crear").hidden=true; }
+function elegir(b){
+  cerrar(); elegida=b; $("nota").hidden=false;
+  $("especie").textContent=b.frase?"Tu mariposa":especies[b.i][0];
+  $("frase").textContent=b.frase?b.frase.f:frases[n++%frases.length];
+  $("borrar").hidden=!b.frase;
+}
+$("borrar").onclick=()=>{ const b=elegida; mias=mias.filter(m=>m!==b.frase); guardar(); mundo.remove(b.g); bichos.splice(bichos.indexOf(b),1); cerrar(); };
+$("cerrar").onclick=$("cancelar").onclick=cerrar;
+$("azar").onclick=()=>elegir(bichos[Math.random()*bichos.length|0]);
+$("nueva").onclick=()=>{ cerrar(); $("crear").hidden=false; $("mia").focus(); };
+especies.forEach(([nombre,a],i)=>{
+  const s=document.createElement("button"); s.style.background=a; s.setAttribute("aria-label",nombre); s.setAttribute("aria-pressed",i===color);
+  s.onclick=()=>{ color=i; [...$("colores").children].forEach((x,k)=>x.setAttribute("aria-pressed",k===i)); };
+  $("colores").append(s);
+});
+$("soltar").onclick=()=>{
+  const f=$("mia").value.trim();
+  if(!f){ $("mia").focus(); return; }
+  if(mias.length>=20){ $("aviso").textContent="Ya tienes 20. Quita una para soltar otra."; return; }
+  const m={f,c:color}; mias.push(m); const ok=guardar(); elegir(mariposa(color,m)); $("mia").value="";
+  if(!ok) $("especie").textContent="Tu mariposa (no se pudo guardar)";
+};
+let giro=0, alto=.2, zoom=1, base=15, ultimo=0, viaje=0, pinza=0;
+const dedos=new Map(), lienzo=ren.domElement, rayo=new THREE.Raycaster();
+const acercar=f=>zoom=Math.max(.6,Math.min(1.5,zoom*f));
+lienzo.onpointerdown=e=>{ lienzo.setPointerCapture(e.pointerId); dedos.set(e.pointerId,[e.clientX,e.clientY]); viaje=dedos.size>1?99:0; pinza=0; };
+lienzo.onpointermove=e=>{
+  const p=dedos.get(e.pointerId); if(!p) return;
+  const dx=e.clientX-p[0], dy=e.clientY-p[1]; dedos.set(e.pointerId,[e.clientX,e.clientY]); viaje+=Math.abs(dx)+Math.abs(dy); ultimo=performance.now();
+  if(dedos.size===2){ const [a,b]=[...dedos.values()], d=Math.hypot(a[0]-b[0],a[1]-b[1]); if(pinza) acercar(pinza/d); pinza=d; }
+  else{ giro-=dx*.006; alto=Math.max(.08,Math.min(1.1,alto+dy*.004)); }
+};
+lienzo.onpointercancel=e=>dedos.delete(e.pointerId);
+lienzo.onpointerup=e=>{
+  dedos.delete(e.pointerId); if(viaje>8) return;
+  const r=lienzo.getBoundingClientRect(), x=e.clientX-r.left, y=e.clientY-r.top;
+  let mejor=null, min=48;
+  bichos.forEach(b=>{ const p=b.g.position.clone().project(cam), d=Math.hypot((p.x+1)/2*r.width-x,(1-p.y)/2*r.height-y); if(d<min){min=d;mejor=b;} });
+  if(mejor) return elegir(mejor);
+  if(elegida||!$("crear").hidden) return cerrar();
+  rayo.setFromCamera({x:x/r.width*2-1,y:1-y/r.height*2},cam);
+  const h=rayo.intersectObject(suelo)[0];
+  if(h&&flores.length<170) flor(h.point.x,h.point.z);
+};
+lienzo.onwheel=e=>{ e.preventDefault(); acercar(e.deltaY>0?1.08:.92); };
+function medir(){ const w=document.body.clientWidth,h=document.body.clientHeight; ren.setSize(w,h); cam.aspect=w/h; cam.updateProjectionMatrix(); base=w<h?21:15; }
+addEventListener("resize",medir); medir();
+let antes=0;
+ren.setAnimationLoop(t=>{
+  const dt=Math.min(.05,(t-antes)/1000); antes=t;
+  if(!quieto&&!elegida&&t-ultimo>3000) giro+=dt*.08;
+  const d=base*zoom;
+  cam.position.set(Math.sin(giro)*Math.cos(alto)*d,2+Math.sin(alto)*d,Math.cos(giro)*Math.cos(alto)*d); cam.lookAt(0,2,0); cam.updateMatrixWorld();
+  bichos.forEach(b=>{
+    const p=b.g.position;
+    if(b===elegida){
+      p.lerp(cam.localToWorld(V(0,.7,-5)),.07); b.g.quaternion.copy(cam.quaternion); b.g.rotateX(-Math.PI/2);
+    }else if(!quieto){
+      if(p.distanceTo(b.meta)<.6) b.meta=destino();
+      b.dir.lerp(b.meta.clone().sub(p).normalize(),.03).normalize();
+      p.addScaledVector(b.dir,dt*1.2); p.y+=Math.sin(t/200+b.fase)*.008;
+      b.g.lookAt(p.clone().add(b.dir));
+    }
+    const a=quieto?.3:Math.sin(t/(b===elegida?150:75)+b.fase)*.9+.25;
+    b.d.rotation.z=a; b.iz.rotation.z=-a;
+  });
+  if(!quieto) luces.position.y=Math.sin(t/1400)*.3;
+  ren.render(mundo,cam);
+});
+</script>
+</body>
+</html>
